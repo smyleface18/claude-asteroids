@@ -9,6 +9,17 @@ const H = 600;
 const keys = {};
 const justPressed = {};
 
+window.addEventListener("keydown", (e) => {
+  justPressed[e.code] = !keys[e.code];
+  keys[e.code] = true;
+  if (
+    ["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(
+      e.code,
+    )
+  )
+    e.preventDefault();
+});
+
 window.addEventListener("keyup", (e) => {
   keys[e.code] = false;
 });
@@ -115,8 +126,15 @@ class Asteroid {
 }
 
 // ── Ship ──────────────────────────────────────────────────────────────────────
+const TRIPLE_DURATION = 10; // s
+const TRIPLE_COOLDOWN = 20; // s, desde que termina el efecto
+const TRIPLE_SPREAD = 0.18; // rad entre balas
+
 class Ship {
   constructor() {
+    // Fuera de reset() para que sobrevivan a la reaparición
+    this.tripleTimer = 0;
+    this.tripleCooldown = 0;
     this.reset();
   }
 
@@ -138,6 +156,13 @@ class Ship {
     if (this.invincible > 0) this.invincible -= dt;
     if (this.shootCooldown > 0) this.shootCooldown -= dt;
 
+    if (this.tripleTimer > 0) {
+      this.tripleTimer = Math.max(0, this.tripleTimer - dt);
+      if (this.tripleTimer === 0) this.tripleCooldown = TRIPLE_COOLDOWN;
+    } else if (this.tripleCooldown > 0) {
+      this.tripleCooldown = Math.max(0, this.tripleCooldown - dt);
+    }
+
     const ROT = 3.5; // rad/s
     const THRUST = 260; // px/s²
     const DRAG = 0.987;
@@ -157,13 +182,20 @@ class Ship {
     this.y = wrap(this.y + this.vy * dt, H);
   }
 
+  activateTriple() {
+    if (this.tripleTimer > 0 || this.tripleCooldown > 0) return;
+    this.tripleTimer = TRIPLE_DURATION;
+  }
+
   tryShoot() {
     if (this.shootCooldown > 0 || this.dead) return [];
     this.shootCooldown = 0.2;
     const NOSE = 21;
     const ox = this.x + Math.cos(this.angle) * NOSE;
     const oy = this.y + Math.sin(this.angle) * NOSE;
-    return [new Bullet(ox, oy, this.angle)];
+    const offsets =
+      this.tripleTimer > 0 ? [-TRIPLE_SPREAD, 0, TRIPLE_SPREAD] : [0];
+    return offsets.map((o) => new Bullet(ox, oy, this.angle + o));
   }
 
   draw() {
@@ -269,6 +301,9 @@ function nextLevel() {
   bullets = [];
   particles = [];
   ship.reset();
+  // Cada nivel empieza con el disparo triple listo
+  ship.tripleTimer = 0;
+  ship.tripleCooldown = 0;
   spawnAsteroids(3 + level);
 }
 
@@ -290,6 +325,9 @@ function killShip() {
 
 // ── Update ────────────────────────────────────────────────────────────────────
 function update(dt) {
+  // Se consume en cualquier estado para que no quede pendiente
+  const triplePressed = pressed("KeyT");
+
   if (state === "gameover") {
     if (pressed("Space")) initGame();
     particles.forEach((p) => p.update(dt));
@@ -308,6 +346,8 @@ function update(dt) {
     }
     return;
   }
+
+  if (triplePressed) ship.activateTriple();
 
   // Disparar
   if (pressed("Space")) {
@@ -381,6 +421,18 @@ function drawHUD() {
   ctx.fillText(`NIVEL ${level}`, W / 2, 26);
 
   for (let i = 0; i < lives; i++) drawLifeIcon(W - 16 - i * 22, 18);
+
+  // Estado del disparo triple
+  let label = "LISTO [T]";
+  ctx.textAlign = "left";
+  if (ship.tripleTimer > 0) {
+    ctx.fillStyle = "#0ff";
+    label = `${ship.tripleTimer.toFixed(1)}s`;
+  } else if (ship.tripleCooldown > 0) {
+    ctx.fillStyle = "#777";
+    label = `RECARGA ${Math.ceil(ship.tripleCooldown)}s`;
+  }
+  ctx.fillText(`3x  ${label}`, 14, 46);
 }
 
 function drawOverlay(title, sub) {
